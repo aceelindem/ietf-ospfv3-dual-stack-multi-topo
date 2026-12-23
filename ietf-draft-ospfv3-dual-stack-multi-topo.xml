@@ -1,0 +1,979 @@
+<?xml version="1.0" encoding="utf-8"?>
+<?xml-stylesheet type="text/xsl" href="rfc2629.xslt"?>
+<!DOCTYPE rfc [
+  <!ENTITY nbsp "&#160;">
+  <!ENTITY zwsp "&#8203;">
+  <!ENTITY nbhy "&#8209;">
+  <!ENTITY wj "&#8288;">
+]>
+<rfc xmlns:xi="http://www.w3.org/2001/XInclude"
+     category="std"
+     submissionType="IETF"
+     docName="draft-acee-lsr-ospfv3-dual-stack-multi-topo-00"
+     ipr="trust200902"
+     consensus="true"
+     sortRefs="true"
+     symRefs="true"
+     tocInclude="true"
+     version="3">
+
+  <front>
+    <title abbrev="OSPFv3 Dual-Stack and Multi-Topology">OSPFv3 Extended LSA Support for Dual-Stack and Multi-Topology Routing</title>
+    <seriesInfo name="Internet-Draft" value="draft-acee-lsr-ospfv3-dual-stack-multi-topo-00"/>
+
+    <author initials="A" surname="Lindem" fullname="Acee Lindem">
+      <organization>Arrcus, Inc</organization>
+      <address>
+        <postal>
+          <street>301 Midenhall Way</street>
+          <region>Cary, NC 27513</region>
+          <country>UNITED STATES</country>
+        </postal>
+        <phone/>
+        <email>acee.ietf@gmail.com</email>
+      </address>
+    </author>
+
+    <date year="2026" month="December" day="23"/>
+
+    <area>Routing</area>
+    <workgroup>Link State Routing Working Group</workgroup>
+
+    <keyword>OSPFv3</keyword>
+    <keyword>Extended LSA</keyword>
+    <keyword>dual-stack</keyword>
+    <keyword>address family</keyword>
+    <keyword>multi-topology</keyword>
+
+    <abstract>
+      <t>OSPFv3 supports multiple address families by using a separate OSPFv3
+      instance for each address family (RFC 5838) and has no standardized
+      support for multi-topology routing. This document extends the OSPFv3
+      Extended Link State Advertisements (LSAs) defined in RFC 8362 so that a
+      single OSPFv3 instance can advertise and compute routes for both IPv4
+      and IPv6 and for multiple topologies within each. Two Sub-TLVs are
+      defined, one for links and one for prefixes. Each is a container for
+      the Sub-TLVs that pertain to one address family and topology. The IPv6
+      default topology continues to be advertised using the existing
+      encodings.</t>
+    </abstract>
+  </front>
+
+  <middle>
+
+    <section anchor="intro" numbered="true" toc="default">
+      <name>Introduction</name>
+      <t>OSPFv3 <xref target="RFC5340"/> was specified for IPv6 unicast
+      routing. Support for other address families (AFs) was added by
+      <xref target="RFC5838"/>, which maps each AF to a separate OSPFv3
+      instance with its own adjacencies, link state database, and Shortest
+      Path First (SPF) computation. Multi-Topology (MT) routing is specified
+      for OSPFv2 <xref target="RFC4915"/>, but there is no equivalent standard
+      for OSPFv3.</t>
+
+      <t>The OSPFv3 Extended LSAs <xref target="RFC8362"/> encode OSPFv3 LSA
+      information in extensible TLVs. <xref target="RFC8362" section="4.7"
+      sectionFormat="of"/> notes that future specifications may support the
+      advertisement of routing and topology information for multiple AFs. This
+      document does so by defining two Sub-TLVs:</t>
+      <ul spacing="normal">
+        <li>the Link-AF-Topo-Attribute-Sub-TLV, for links, and</li>
+        <li>the Prefix-AF-Topo-Attribute-Sub-TLV, for prefixes.</li>
+      </ul>
+      <t>Each Sub-TLV identifies an AF and a topology and contains the
+      Sub-TLVs that pertain to that AF and topology. A single OSPFv3 instance,
+      with one adjacency per neighbor and one link state database, can then
+      compute independent routes for each AF and topology.</t>
+
+      <t>The IPv6 default topology is never advertised in these Sub-TLVs. It
+      is always advertised using the existing encodings, so routers that do
+      not support this document continue to compute it as they do today.</t>
+
+      <section anchor="reqlang" numbered="true" toc="default">
+        <name>Requirements Language</name>
+        <t>The key words "<bcp14>MUST</bcp14>", "<bcp14>MUST NOT</bcp14>",
+        "<bcp14>REQUIRED</bcp14>", "<bcp14>SHALL</bcp14>",
+        "<bcp14>SHALL NOT</bcp14>", "<bcp14>SHOULD</bcp14>",
+        "<bcp14>SHOULD NOT</bcp14>", "<bcp14>RECOMMENDED</bcp14>",
+        "<bcp14>NOT RECOMMENDED</bcp14>", "<bcp14>MAY</bcp14>", and
+        "<bcp14>OPTIONAL</bcp14>" in this document are to be interpreted as
+        described in BCP 14 <xref target="RFC2119"/>
+        <xref target="RFC8174"/> when, and only when, they
+        appear in all capitals, as shown here.</t>
+      </section>
+
+      <section anchor="terms" numbered="true" toc="default">
+        <name>Terminology</name>
+        <t>"Extended LSA", "Legacy LSA", and "sparse-mode" are used as defined
+        in <xref target="RFC8362"/>. The following terms are also used:</t>
+        <dl newline="false" spacing="normal">
+          <dt>AF/topology:</dt>
+          <dd>The combination of an AF and a Topology ID. Each AF/topology is
+          independent. For example, IPv4 topology 32 and IPv6 topology 32 are
+          different topologies.</dd>
+          <dt>IPv6 default topology:</dt>
+          <dd>AF 2 (IPv6) with Topology ID 0, i.e., the topology computed by
+          <xref target="RFC5340"/>.</dd>
+          <dt>AF-Topo container:</dt>
+          <dd>Either of the two Sub-TLVs defined in this document.</dd>
+          <dt>Parent TLV:</dt>
+          <dd>The top-level Extended LSA TLV that includes an AF-Topo
+          container.</dd>
+        </dl>
+      </section>
+    </section>
+
+    <section anchor="related" numbered="true" toc="default">
+      <name>Relationship to Other Specifications</name>
+
+      <section anchor="rfc5838" numbered="true" toc="default">
+        <name>OSPFv3 Address Family Instances</name>
+        <t>The instance-based approach of <xref target="RFC5838"/> required
+        few protocol extensions, and it keeps the AFs isolated from each
+        other. The cost is that adjacencies, flooding, and the link state
+        database are replicated for each AF, even when the AFs share the same
+        routers and links. <xref target="RFC5838" section="3"
+        sectionFormat="of"/> states that it does not preclude future
+        single-instance mechanisms for supporting multiple AFs.</t>
+
+        <t>This document specifies such a mechanism as an alternative to
+        <xref target="RFC5838"/>, not a replacement. It is applicable only to
+        OSPFv3 instances for the IPv6 unicast AF, i.e., those with Instance IDs
+        0-31 <xref target="RFC5838"/>. AF-Topo containers <bcp14>MUST
+        NOT</bcp14> be originated in an instance for any other AF and
+        <bcp14>MUST</bcp14> be ignored if received in one.</t>
+      </section>
+
+      <section anchor="mt" numbered="true" toc="default">
+        <name>Multi-Topology Routing</name>
+        <t>The multi-topology model is that of OSPFv2 <xref
+        target="RFC4915"/>: a single adjacency is shared by all topologies,
+        area boundaries are the same for all topologies, and a link or prefix
+        that is not advertised for a topology does not exist in that topology.
+        Unlike <xref target="RFC4915"/>, the AF is advertised explicitly.
+        M-ISIS <xref target="RFC5120"/> instead assigns separate topology
+        identifiers for this purpose, e.g., MT ID 2 for IPv6.</t>
+
+        <t>Multi-topology routing for OSPFv3 was previously proposed in
+        <xref target="I-D.ietf-ospf-mt-ospfv3"/>, which was not published as an
+        RFC. It proposed new TLV-based LSAs, and <xref target="RFC8362"/>
+        credits it as the origin of the OSPFv3 Extended LSAs. That proposal
+        also carried a topology identifier and metric in a Sub-TLV but
+        distinguished AFs using reserved topology identifiers.</t>
+
+        <t>Some OSPFv2 extensions include a topology identifier in each Sub-TLV
+        that needs one, e.g., the Segment Routing Sub-TLVs in <xref
+        target="RFC8665"/>. The corresponding OSPFv3 Sub-TLVs in <xref
+        target="RFC8666"/> do not. The AF-Topo containers provide the AF and
+        topology without modifying these Sub-TLVs.</t>
+      </section>
+    </section>
+
+    <section anchor="ids" numbered="true" toc="default">
+      <name>Address Family and Topology Identification</name>
+
+      <section anchor="af" numbered="true" toc="default">
+        <name>Address Family</name>
+        <t>The AF field is one octet. It uses values from the IANA "Address
+        Family Numbers" registry <xref target="IANA-AFN"/>. The following
+        values are supported:</t>
+        <table anchor="tab-af" align="center">
+          <name>AF Values</name>
+          <thead><tr><th>Value</th><th>Address Family</th></tr></thead>
+          <tbody>
+            <tr><td>1</td><td>IPv4</td></tr>
+            <tr><td>2</td><td>IPv6</td></tr>
+          </tbody>
+        </table>
+        <t>All other values are reserved for future specifications.</t>
+      </section>
+
+      <section anchor="topo" numbered="true" toc="default">
+        <name>Topology ID</name>
+        <t>The Topology ID field is one octet. It uses values from the IANA
+        "Multi-Topology ID Values" registry <xref target="IANA-MT"/>
+        established by <xref target="RFC4915"/>. Values 128-255 are invalid
+        and <bcp14>MUST NOT</bcp14> be advertised. Value 2 is reserved for IPv4
+        in-band management and <bcp14>MUST NOT</bcp14> be advertised with AF
+        2.</t>
+      </section>
+
+      <section anchor="default" numbered="true" toc="default">
+        <name>IPv6 Default Topology</name>
+        <t>An AF-Topo container <bcp14>MUST NOT</bcp14> be originated with AF 2
+        and Topology ID 0. The IPv6 default topology is always advertised using
+        the base encodings of <xref target="RFC8362"/>, i.e., the fields of the
+        parent TLV and the Sub-TLVs advertised directly in it. In sparse-mode
+        (<xref target="RFC8362" section="6.2" sectionFormat="of"/>), Legacy
+        LSAs continue to be used to compute the IPv6 default topology.</t>
+
+        <t>If an AF-Topo container with AF 2 and Topology ID 0 is received:</t>
+        <ul spacing="normal">
+          <li>The container, including all Sub-TLVs nested in it,
+          <bcp14>MUST</bcp14> be ignored. It <bcp14>MUST NOT</bcp14> add to or
+          override the information in the parent TLV or in Legacy LSAs.</li>
+          <li>The LSA <bcp14>MUST NOT</bcp14> be considered malformed for this
+          reason. It is acknowledged, installed, and flooded, and the rest of
+          the LSA is processed normally.</li>
+          <li>The occurrence <bcp14>SHOULD</bcp14> be logged, subject to rate
+          limiting.</li>
+        </ul>
+
+        <t>AF 1 with Topology ID 0 is the IPv4 default topology. It is
+        advertised in AF-Topo containers and is independent of the IPv6 default
+        topology.</t>
+      </section>
+    </section>
+
+    <section anchor="subtlvs" numbered="true" toc="default">
+      <name>AF-Topo Containers</name>
+      <t>The Sub-TLVs use the TLV format, including padding to 4-octet
+      alignment, specified in <xref target="RFC8362" section="3"
+      sectionFormat="of"/>.</t>
+
+      <section anchor="link-subtlv" numbered="true" toc="default">
+        <name>Link-AF-Topo-Attribute-Sub-TLV</name>
+        <t>The Link-AF-Topo-Attribute-Sub-TLV advertises a link's participation
+        in an AF/topology, its metric, and its other attributes for that
+        AF/topology.</t>
+        <figure anchor="fig-link">
+          <name>Link-AF-Topo-Attribute-Sub-TLV</name>
+          <artwork type="ascii-art" align="center"><![CDATA[
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|             TBD1              |        Sub-TLV Length         |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|      AF       |  Topology ID  |            Metric             |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+.                                                               .
+.                        Nested Sub-TLVs                        .
+.                                                               .
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+]]></artwork>
+        </figure>
+        <dl newline="false" spacing="normal">
+          <dt>Type:</dt>
+          <dd>TBD1.</dd>
+          <dt>Length:</dt>
+          <dd>4 octets plus the total size of the nested Sub-TLVs, including
+          their headers and padding. The minimum is 4.</dd>
+          <dt>AF:</dt>
+          <dd>Address family, as specified in <xref target="af"/>.</dd>
+          <dt>Topology ID:</dt>
+          <dd>Topology, as specified in <xref target="topo"/>.</dd>
+          <dt>Metric:</dt>
+          <dd>16-bit output cost of the link in this AF/topology. The value
+          LSLinkInfinity (0xffff) <xref target="RFC10041"/> indicates that the
+          link is unreachable in this AF/topology.</dd>
+          <dt>Nested Sub-TLVs:</dt>
+          <dd>Zero or more Sub-TLVs, as specified in <xref
+          target="nested"/>.</dd>
+        </dl>
+      </section>
+
+      <section anchor="prefix-subtlv" numbered="true" toc="default">
+        <name>Prefix-AF-Topo-Attribute-Sub-TLV</name>
+        <t>The Prefix-AF-Topo-Attribute-Sub-TLV advertises the reachability of
+        a prefix in an AF/topology, its metric, and its other attributes for
+        that AF/topology. It is also used for the reachability of an AS
+        Boundary Router (ASBR) in another area.</t>
+        <figure anchor="fig-prefix">
+          <name>Prefix-AF-Topo-Attribute-Sub-TLV</name>
+          <artwork type="ascii-art" align="center"><![CDATA[
+ 0                   1                   2                   3
+ 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0 1
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|             TBD2              |        Sub-TLV Length         |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|      AF       |  Topology ID  |           Reserved            |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+|0 0 0 0 0|E|0 0|                    Metric                     |
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+.                                                               .
+.                        Nested Sub-TLVs                        .
+.                                                               .
++-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+]]></artwork>
+        </figure>
+        <dl newline="false" spacing="normal">
+          <dt>Type:</dt>
+          <dd>TBD2.</dd>
+          <dt>Length:</dt>
+          <dd>8 octets plus the total size of the nested Sub-TLVs, including
+          their headers and padding. The minimum is 8.</dd>
+          <dt>AF:</dt>
+          <dd>Address family, as specified in <xref target="af"/>.</dd>
+          <dt>Topology ID:</dt>
+          <dd>Topology, as specified in <xref target="topo"/>.</dd>
+          <dt>Reserved:</dt>
+          <dd><bcp14>MUST</bcp14> be set to 0 on transmission and
+          <bcp14>MUST</bcp14> be ignored on receipt. This also applies to the
+          bits shown as 0 in <xref target="fig-prefix"/>.</dd>
+          <dt>E-bit:</dt>
+          <dd>The type of external metric in this AF/topology, with the same
+          semantics as the E-bit in the External-Prefix TLV <xref
+          target="RFC8362"/>. In any other parent TLV, it <bcp14>MUST</bcp14>
+          be set to 0 on transmission and <bcp14>MUST</bcp14> be ignored on
+          receipt.</dd>
+          <dt>Metric:</dt>
+          <dd>24-bit cost of the prefix or ASBR in this AF/topology. The value
+          LSInfinity (0xffffff) <xref target="RFC2328"/> indicates that the
+          destination is unreachable in this AF/topology.</dd>
+          <dt>Nested Sub-TLVs:</dt>
+          <dd>Zero or more Sub-TLVs, as specified in <xref
+          target="nested"/>.</dd>
+        </dl>
+      </section>
+
+      <section anchor="applic" numbered="true" toc="default">
+        <name>Parent TLVs</name>
+        <t>The AF-Topo containers are <bcp14>OPTIONAL</bcp14> and
+        <bcp14>MAY</bcp14> be included in the TLVs shown in <xref
+        target="tab-parent"/>. A container received in any other TLV or Sub-TLV,
+        including another AF-Topo container, <bcp14>MUST</bcp14> be
+        ignored.</t>
+        <table anchor="tab-parent" align="center">
+          <name>Parent TLVs for AF-Topo Containers</name>
+          <thead>
+            <tr><th>Parent TLV</th><th>Extended LSAs</th><th>Container</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Router-Link</td><td>E-Router-LSA</td><td>Link</td></tr>
+            <tr><td>Intra-Area-Prefix</td><td>E-Link-LSA, E-Intra-Area-Prefix-LSA</td><td>Prefix</td></tr>
+            <tr><td>Inter-Area-Prefix</td><td>E-Inter-Area-Prefix-LSA</td><td>Prefix</td></tr>
+            <tr><td>Inter-Area-Router</td><td>E-Inter-Area-Router-LSA</td><td>Prefix</td></tr>
+            <tr><td>External-Prefix</td><td>E-AS-External-LSA, E-NSSA-LSA</td><td>Prefix</td></tr>
+          </tbody>
+        </table>
+        <t>The Attached-Routers TLV is not a parent TLV. As in <xref
+        target="RFC4915"/>, the Designated Router (DR) and the network it
+        advertises are shared by all topologies.</t>
+      </section>
+
+      <section anchor="nested" numbered="true" toc="default">
+        <name>Nested Sub-TLVs</name>
+        <t>The Sub-TLVs shown in <xref target="tab-nested"/>
+        <bcp14>MAY</bcp14> be nested in an AF-Topo container. Their formats and
+        the number of times each may appear are unchanged.</t>
+        <table anchor="tab-nested" align="center">
+          <name>Sub-TLVs Applicable to AF-Topo Containers</name>
+          <thead>
+            <tr><th>Type</th><th>Sub-TLV</th><th>Container</th><th>Restrictions</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>IPv6-Forwarding-Address <xref target="RFC8362"/></td><td>Prefix</td><td>AF 2, External-Prefix TLV only</td></tr>
+            <tr><td>2</td><td>IPv4-Forwarding-Address <xref target="RFC8362"/></td><td>Prefix</td><td>AF 1, External-Prefix TLV only</td></tr>
+            <tr><td>3</td><td>Route-Tag <xref target="RFC8362"/></td><td>Prefix</td><td>External-Prefix TLV only</td></tr>
+            <tr><td>4</td><td>Prefix-SID <xref target="RFC8666"/></td><td>Prefix</td><td>Not in Inter-Area-Router TLV or E-Link-LSA</td></tr>
+            <tr><td>39</td><td>Administrative Tag <xref target="RFC9825"/></td><td>Prefix</td><td>Not in Inter-Area-Router TLV or E-Link-LSA</td></tr>
+            <tr><td>5</td><td>Adj-SID <xref target="RFC8666"/></td><td>Link</td><td>None</td></tr>
+            <tr><td>6</td><td>LAN Adj-SID <xref target="RFC8666"/></td><td>Link</td><td>None</td></tr>
+            <tr><td>11</td><td>Application-Specific Link Attributes <xref target="RFC9492"/></td><td>Link</td><td>None</td></tr>
+          </tbody>
+        </table>
+
+        <t>A Sub-TLV of a type shown in <xref target="tab-nested"/> applies only
+        to the AF/topology of the container in which it is nested. When it is
+        advertised directly in the parent TLV, it applies only to the IPv6
+        default topology. It is not inherited by any other AF/topology.</t>
+
+        <t>Other Sub-TLVs <bcp14>MUST NOT</bcp14> be nested in an AF-Topo
+        container unless the specification of the Sub-TLV permits it. The
+        meaning of such Sub-TLVs, when advertised directly in the parent TLV, is
+        unchanged by this document.</t>
+      </section>
+
+      <section anchor="processing" numbered="true" toc="default">
+        <name>Processing Rules</name>
+        <t>A TLV may include multiple AF-Topo containers, each for a different
+        AF/topology. They <bcp14>SHOULD</bcp14> be advertised in ascending order
+        of AF and then Topology ID.</t>
+
+        <dl newline="true" spacing="normal">
+          <dt>Duplicates:</dt>
+          <dd>If a parent TLV includes more than one container for the same
+          AF/topology, the first <bcp14>MUST</bcp14> be used and subsequent ones
+          <bcp14>MUST</bcp14> be ignored. The occurrence
+          <bcp14>SHOULD</bcp14> be logged, subject to rate limiting.</dd>
+
+          <dt>Unknown AF or invalid topology:</dt>
+          <dd>A container <bcp14>MUST</bcp14> be ignored if its AF is neither 1 nor 2, its Topology ID is in the range 128-255, or
+          it specifies AF 2 with Topology ID 2. A container for a valid
+          AF/topology in which the receiver does not participate is not used in
+          the receiver's route computation.</dd>
+
+          <dt>AF inconsistent with the prefix:</dt>
+          <dd>The rules in <xref target="prefix-enc"/> determine whether a
+          container is consistent with the prefix in its parent TLV. A container
+          that is not <bcp14>MUST</bcp14> be ignored, and the occurrence
+          <bcp14>SHOULD</bcp14> be logged, subject to rate limiting.</dd>
+
+          <dt>Nested Sub-TLVs:</dt>
+          <dd>A nested Sub-TLV that is unrecognized, or that is not permitted by
+          <xref target="nested"/>, <bcp14>MUST</bcp14> be ignored. The rest of
+          the container is processed normally.</dd>
+
+          <dt>Malformed containers:</dt>
+          <dd>The LSA <bcp14>MUST</bcp14> be treated as malformed, as specified
+          in Sections <xref target="RFC8362" section="5" sectionFormat="bare"/>
+          and <xref target="RFC8362" section="6.3" sectionFormat="bare"/> of
+          <xref target="RFC8362"/>, if the length of a container is less than
+          its minimum or extends beyond the parent TLV, or if the length of a
+          recognized nested Sub-TLV is less than its minimum or any nested
+          Sub-TLV extends beyond the container.</dd>
+        </dl>
+        <t>Only the last of these conditions makes the LSA malformed. In all
+        other cases, the LSA is acknowledged, installed, and flooded.</t>
+      </section>
+    </section>
+
+    <section anchor="advert" numbered="true" toc="default">
+      <name>Advertising AF and Topology Information</name>
+      <t>Each interface is configured with the set of AF/topologies in which it
+      participates and a metric for each. A single adjacency is formed with each
+      neighbor, and adjacency formation is independent of the configured
+      AF/topologies.</t>
+
+      <section anchor="links" numbered="true" toc="default">
+        <name>Links</name>
+        <t>For each link advertised in a Router-Link TLV, the router includes
+        one Link-AF-Topo-Attribute-Sub-TLV for each AF/topology in which the
+        interface participates, other than the IPv6 default topology. A link
+        with no container for an AF/topology is not part of that
+        AF/topology.</t>
+
+        <t>The Metric field of the Router-Link TLV is the metric for the IPv6
+        default topology. If the link is not part of the IPv6 default topology,
+        this metric <bcp14>SHOULD</bcp14> be set to LSLinkInfinity. As specified
+        in <xref target="RFC10041"/>, the link is then excluded from the IPv6
+        default topology only if all routers in the area advertise the
+        Unreachable Link capability. Otherwise, it is a link of last resort in
+        that topology. In sparse-mode, the same metric is advertised in the
+        Router-LSA.</t>
+
+        <t>AF-Topo containers <bcp14>MUST NOT</bcp14> be included in a
+        Router-Link TLV describing a virtual link (Type 4) and
+        <bcp14>MUST</bcp14> be ignored if received in one. Virtual links are
+        supported only for the IPv6 default topology.</t>
+      </section>
+
+      <section anchor="nexthop" numbered="true" toc="default">
+        <name>IPv4 Next-Hop Addresses</name>
+        <t>A router with an interface that participates in any AF 1 topology
+        <bcp14>MUST</bcp14> originate an E-Link-LSA for that link and
+        <bcp14>MUST</bcp14> include the IPv4 Link-Local Address TLV <xref
+        target="RFC8362"/> containing an IPv4 address to be used as the next
+        hop. LinkLSASuppression <xref target="RFC5340"/> <bcp14>MUST NOT</bcp14>
+        be applied to that E-Link-LSA. The IPv6 Link-Local Address TLV is still
+        required, since the instance is an IPv6 unicast instance.</t>
+
+        <t>As in <xref target="RFC5838"/>, the IPv4 addresses on a link need not
+        be on the same subnet. An interface with no IPv4 address of its own
+        <bcp14>MAY</bcp14> advertise another IPv4 address of the router.</t>
+
+        <t><xref target="RFC8362" section="4.7" sectionFormat="of"/> specifies
+        that the IPv4 Link-Local Address TLV should be ignored for IPv6 AFs. A
+        router supporting this document instead uses it to compute AF 1 next
+        hops. No AF-Topo container is needed, since the address is specific to
+        the link and does not vary by topology.</t>
+      </section>
+
+      <section anchor="prefix-enc" numbered="true" toc="default">
+        <name>Prefixes</name>
+        <t>The PrefixLength, PrefixOptions, and Address Prefix fields of the
+        parent TLV are common to all containers in it. The containers advertise
+        the metric and attributes for each AF/topology in which the prefix is
+        reachable. A prefix with no container for an AF/topology is not
+        reachable in it by way of that TLV.</t>
+
+        <section anchor="ipv4-prefix" numbered="true" toc="default">
+          <name>IPv4 Prefixes</name>
+          <t>An IPv4 prefix is encoded in the parent TLV as it is for the IPv4
+          AFs in <xref target="RFC5838"/> and <xref target="RFC8362"/>.
+          PrefixLength is in the range 0-32, and the Address Prefix field
+          consists of ((PrefixLength + 31) / 32) 32-bit words, i.e., a single
+          word, or none for the default route.</t>
+
+          <t>The AF of the prefix is determined by the containers in the parent
+          TLV. The following rules apply:</t>
+          <ul spacing="normal">
+            <li>All containers in a TLV that includes a prefix
+            <bcp14>MUST</bcp14> have the same AF. If they do not, all of them
+            <bcp14>MUST</bcp14> be ignored, even if only one of the AFs is known to the receiver.</li>
+            <li>A container with AF 1 <bcp14>MUST</bcp14> be ignored if the
+            NU-bit is not set in the PrefixOptions of the parent TLV or if the
+            PrefixLength is greater than 32.</li>
+          </ul>
+          <t>IPv4 and IPv6 prefixes with identical PrefixLength and Address
+          Prefix fields are different prefixes and are advertised in separate
+          TLVs.</t>
+        </section>
+
+        <section anchor="exclusion" numbered="true" toc="default">
+          <name>Exclusion from the IPv6 Default Topology</name>
+          <t>A prefix that is not reachable in the IPv6 default topology must not
+          be used by that computation, including by routers that do not support
+          this document. This applies to all IPv4 prefixes and to any IPv6
+          prefix advertised solely for other topologies. For these prefixes, in
+          the parent TLV:</t>
+          <ul spacing="normal">
+            <li>The NU-bit <bcp14>MUST</bcp14> be set in the PrefixOptions. As
+            specified in <xref target="RFC5340"/>, prefixes with the NU-bit set
+            are excluded from IPv6 unicast calculations.</li>
+            <li>The Metric field <bcp14>SHOULD</bcp14> be set to LSInfinity. This
+            provides additional protection, since summary-LSAs and
+            AS-external-LSAs with this metric are not used in the route
+            calculation <xref target="RFC2328"/>.</li>
+          </ul>
+          <t>The same technique is used for the OSPFv3 IP Algorithm Prefix
+          Reachability Sub-TLV in <xref target="RFC9502" section="6.4"
+          sectionFormat="of"/>.</t>
+
+          <t>The NU-bit in the parent TLV pertains only to the IPv6 default
+          topology and <bcp14>MUST</bcp14> be ignored when computing any other
+          AF/topology. All other PrefixOptions bits apply to every AF/topology
+          for which the prefix is advertised. For AF 1, a host prefix is one with
+          a PrefixLength of 32.</t>
+        </section>
+      </section>
+
+      <section anchor="intra" numbered="true" toc="default">
+        <name>Intra-Area Prefixes</name>
+        <t>Prefixes associated with a router are advertised in the
+        E-Intra-Area-Prefix-LSA as specified in <xref target="RFC5340"
+        section="4.4.3.9" sectionFormat="of"/>. The metric in each container is
+        determined in the same way as the prefix metric, using the interface's
+        cost in that AF/topology.</t>
+
+        <t>For a transit link, each router advertises the link's prefixes in
+        Intra-Area-Prefix TLVs in its E-Link-LSA, with a container for each
+        AF/topology for which the prefix is configured. The metric in these
+        containers <bcp14>MUST</bcp14> be set to 0, and they <bcp14>MUST
+        NOT</bcp14> include nested Sub-TLVs.</t>
+
+        <section anchor="dr" numbered="true" toc="default">
+          <name>Designated Router Supporting This Document</name>
+          <t>The DR builds the E-Intra-Area-Prefix-LSA for the link as specified
+          in <xref target="RFC5340" section="4.4.3.9" sectionFormat="of"/>, with
+          the following changes:</t>
+          <ul spacing="normal">
+            <li>A prefix with the NU-bit set is copied if its TLV includes at
+            least one container that is not ignored under <xref
+            target="processing"/>.</li>
+            <li>Prefixes are duplicates only if they have the same AF,
+            PrefixLength, and Address Prefix. The prefix is IPv4 if its
+            containers specify AF 1, and it is IPv6 otherwise.</li>
+            <li>Duplicates are combined into one TLV with one container for each
+            AF/topology advertised by any of them. The metric in each container
+            is set to 0.</li>
+            <li>When the PrefixOptions of duplicates are combined, the NU-bit is
+            set only if it is set in all of them. Otherwise, a prefix advertised
+            by one router solely for another topology would remove the prefix from
+            the IPv6 default topology.</li>
+          </ul>
+          <t>The DR does this for all valid AF/topologies, including those in
+          which it does not itself participate.</t>
+        </section>
+
+        <section anchor="legacy-dr" numbered="true" toc="default">
+          <name>Designated Router Not Supporting This Document</name>
+          <t>A DR that does not support this document will not advertise the
+          containers. If the DR has not advertised the capability in <xref
+          target="capability"/>, each router on the link that supports this
+          document <bcp14>MUST</bcp14> advertise the link's prefixes that it has
+          configured for AF/topologies other than the IPv6 default topology as
+          its own. It does so in an E-Intra-Area-Prefix-LSA referencing its own
+          router-LSA, with the metric in each container set to the interface's
+          cost in that AF/topology and with the parent TLV encoded as in <xref
+          target="exclusion"/>.</t>
+
+          <t>This yields the same path cost, since the cost from a router to an
+          attached transit network is the interface cost. When a DR with the
+          capability takes over, these advertisements are withdrawn once its
+          E-Intra-Area-Prefix-LSA for the link has been received.</t>
+        </section>
+      </section>
+
+      <section anchor="inter" numbered="true" toc="default">
+        <name>Inter-Area Prefixes and Routers</name>
+        <t>An Area Border Router (ABR) advertises an inter-area prefix with a
+        container for each AF/topology in which it has a route to be advertised.
+        The metric is the cost of the route in that AF/topology. An ABR
+        <bcp14>MUST NOT</bcp14> advertise a route computed in one AF/topology
+        into another. Area address ranges are applied separately for each
+        AF/topology.</t>
+
+        <t>An ABR similarly advertises the reachability of an ASBR using
+        Prefix-AF-Topo-Attribute-Sub-TLVs in the Inter-Area-Router TLV. The TLV
+        does not include a prefix, so its containers may have different AFs. If
+        the ASBR is not reachable in the IPv6 default topology, the Metric field
+        of the TLV <bcp14>MUST</bcp14> be set to LSInfinity.</t>
+      </section>
+
+      <section anchor="external" numbered="true" toc="default">
+        <name>AS-External and NSSA Prefixes</name>
+        <t>An ASBR advertises an external prefix with a container for each
+        AF/topology into which it is redistributed. The metric type and metric
+        are specified in each container. A forwarding address or route tag, if
+        any, is nested in the container to which it applies.</t>
+
+        <t>As in <xref target="RFC4915"/>, the P-bit in a Not-So-Stubby Area
+        (NSSA) advertisement is independent of topology. It applies to all
+        containers in the TLV, and the forwarding address requirements of <xref
+        target="RFC3101"/> apply to each container. An NSSA border router
+        translating an E-NSSA-LSA to an E-AS-External-LSA includes a container
+        only for each AF/topology in which it would translate the LSA under <xref
+        target="RFC3101" section="3.2" sectionFormat="of"/>.</t>
+      </section>
+    </section>
+
+    <section anchor="computation" numbered="true" toc="default">
+      <name>Route Computation</name>
+      <t>The computation of the IPv6 default topology is unchanged. For each
+      other AF/topology in which a router participates, it performs a separate
+      computation as specified in <xref target="RFC5340" section="4.8"
+      sectionFormat="of"/>, with the changes below. In this section,
+      "container" means a container for the AF/topology being computed.</t>
+
+      <ol spacing="normal" type="1">
+        <li>
+          <t>Shortest-path tree: Only Router-Link TLVs with a container are
+          considered, and the metric is taken from the container. A link with a
+          metric of LSLinkInfinity in the container <bcp14>MUST NOT</bcp14> be
+          considered. This does not depend on the Unreachable Link capability
+          <xref target="RFC10041"/>, since all routers in the computation support
+          this document.</t>
+          <t>The check for a link back to the parent vertex <bcp14>MUST</bcp14>
+          be made in the same AF/topology, i.e., when the vertex being examined is
+          a router, its link back must also include a container. The network vertices are common to all
+          AF/topologies, since the Network-LSA or E-Network-LSA is shared by all of
+          them.</t>
+          <t>The R-bit and the router type bits Nt, E, and B apply to every
+          AF/topology. The V6-bit applies only to
+          AF 2 topologies.</t>
+        </li>
+        <li>Intra-area prefixes: Only Intra-Area-Prefix TLVs in
+        E-Intra-Area-Prefix-LSAs with a container are considered. The cost is the
+        cost to the referenced vertex in this AF/topology plus the metric in the
+        container. In the Referenced LS Type, a Legacy LSA type and the
+        corresponding Extended LSA type identify the same vertex.</li>
+        <li>Inter-area routes: Only Inter-Area-Prefix TLVs and Inter-Area-Router
+        TLVs with a container are considered, and the ABR must be reachable in
+        this AF/topology.</li>
+        <li>AS-external and NSSA routes: Only External-Prefix TLVs with a
+        container are considered. The metric type, metric, and forwarding address
+        are taken from the container. The ASBR and any forwarding address must be
+        reachable in this AF/topology.</li>
+        <li>Next hops: For AF 2, the next hop is the IPv6 link-local address
+        determined as in <xref target="RFC5340" section="4.8.2"
+        sectionFormat="of"/>. For AF 1, it is the address in the IPv4 Link-Local
+        Address TLV of the next-hop router's E-Link-LSA. A next hop for which this
+        TLV has not been received <bcp14>MUST NOT</bcp14> be used for AF 1.</li>
+      </ol>
+
+      <t>Advertisements with a metric of LSInfinity in the container are not
+      considered in steps 2, 3, and 4.</t>
+
+      <t>Routes are installed in a routing table specific to the AF/topology. As
+      in <xref target="RFC4915"/>, the association of packets with topologies and
+      the use of topology-specific forwarding tables are outside the scope of this
+      document. Both must be consistent throughout the topology.</t>
+    </section>
+
+    <section anchor="compat" numbered="true" toc="default">
+      <name>Capability Advertisement and Backward Compatibility</name>
+
+      <section anchor="capability" numbered="true" toc="default">
+        <name>Dual-Stack Multi-Topology Capability</name>
+        <t>This document defines the OSPFv3 Dual-Stack Multi-Topology capability,
+        bit TBD3 in the Router Functional Capabilities TLV <xref
+        target="RFC7770"/>. A router that supports this document and has it enabled
+        <bcp14>MUST</bcp14> set this bit in an area-scoped OSPFv3 Router
+        Information LSA in each attached area. The bit indicates support for the
+        procedures in this document, not participation in any specific
+        AF/topology.</t>
+        <t>The only protocol behavior dependent on this capability is the
+        advertisement of transit link prefixes in <xref target="legacy-dr"/>. A
+        mismatch does not prevent an adjacency from being formed.</t>
+      </section>
+
+      <section anchor="partial" numbered="true" toc="default">
+        <name>Partial Deployment</name>
+        <t>As required by <xref target="RFC8362" section="6.3"
+        sectionFormat="of"/>, this section specifies the partial deployment
+        behavior. Partial deployment is supported, both when Extended LSAs are used
+        for all SPF computations and in sparse-mode. In sparse-mode, Extended LSAs
+        are originated as needed to advertise the AF-Topo containers.</t>
+        <ul spacing="normal">
+          <li>Routers supporting <xref target="RFC8362"/> but not this document
+          ignore the containers as unrecognized Sub-TLVs. They do not use the
+          prefixes described in <xref target="exclusion"/>, since the NU-bit is
+          set.</li>
+          <li>Routers supporting only Legacy LSAs flood the Extended LSAs without
+          interpreting them, since the U-bit is set in their LS types <xref
+          target="RFC8362"/>.</li>
+          <li>Routers not supporting this document do not originate containers.
+          They fail the check in step 1 of <xref target="computation"/> and are
+          never on a path in an AF/topology other than the IPv6 default topology.
+          The routers participating in an AF/topology must therefore be
+          contiguous within it, including across the backbone for inter-area
+          routes.</li>
+          <li>An NSSA border router not supporting this document does not install
+          routes with the NU-bit set and does not translate them, since only
+          installed routes are translated <xref target="RFC3101"/>. All routers
+          that could be elected as the translator for an NSSA
+          <bcp14>SHOULD</bcp14> support this document if the NSSA advertises
+          external prefixes for other AF/topologies.</li>
+          <li>Exclusion of a link from the IPv6 default topology requires all
+          routers in the area to support <xref target="RFC10041"/>. It does not
+          require all of them to support this document.</li>
+        </ul>
+        <t>New prefix TLVs for IPv4 were not defined for reasons of backward
+        compatibility. The E-Inter-Area-Prefix-LSA, E-AS-External-LSA, and
+        E-NSSA-LSA are treated as malformed if they do not include the TLV required
+        by <xref target="RFC8362"/>, and malformed LSAs are not acknowledged or
+        flooded.</t>
+      </section>
+    </section>
+
+    <section anchor="oper" numbered="true" toc="default">
+      <name>Operational Considerations</name>
+      <t>This extension <bcp14>MUST</bcp14> be configurable and
+      <bcp14>SHOULD</bcp14> be disabled by default.</t>
+
+      <t>A network using <xref target="RFC5838"/> for IPv4 can be migrated by
+      enabling AF 1 in the IPv6 unicast instance with a less preferred
+      administrative distance, verifying the resulting routes, changing the
+      preference, and then removing the IPv4 instance. This is the approach used
+      for migration to Extended LSAs in <xref target="RFC8362" section="6.1"
+      sectionFormat="of"/>.</t>
+
+      <t>The Interface MTU in OSPFv3 Database Description packets is the IPv6 MTU
+      <xref target="RFC5340"/>. Unlike with <xref target="RFC5838"/>, an IPv4 MTU
+      mismatch is not detected during adjacency formation. Operators should ensure
+      that all routers on a link have the same IPv4 MTU.</t>
+
+      <t>All AF/topologies share the same adjacencies. An event that affects an
+      adjacency or the OSPFv3 instance affects all of them. Operators requiring
+      isolation between AFs can continue to use <xref target="RFC5838"/>.</t>
+
+      <t>The YANG data model for the OSPFv3 Extended LSAs is specified in <xref
+      target="RFC9587"/>. Augmentations for this document will be specified
+      separately.</t>
+    </section>
+
+    <section anchor="security" numbered="true" toc="default">
+      <name>Security Considerations</name>
+      <t>The security considerations for OSPFv3 <xref target="RFC5340"/> and the
+      OSPFv3 Extended LSAs <xref target="RFC8362"/> apply to this document. OSPFv3
+      packets can be authenticated using IPsec <xref target="RFC4552"/> or the
+      OSPFv3 Authentication Trailer <xref target="RFC7166"/>. Neither protects
+      against a compromised router that holds valid keys.</t>
+
+      <t>An attacker able to inject or modify LSAs can affect IPv4 and IPv6 routing
+      in every topology by way of a single instance. With <xref target="RFC5838"/>,
+      each AF has its own link state database.</t>
+
+      <t>Each additional AF/topology requires a separate SPF computation and routing
+      table. Only locally configured AF/topologies are computed, so received
+      containers cannot cause additional computations to be instantiated. An
+      implementation <bcp14>SHOULD</bcp14> limit the number that can be
+      configured.</t>
+
+      <t>Implementations must validate the lengths of the containers and their
+      nested Sub-TLVs, as specified in <xref target="processing"/>, so that
+      malformed encodings do not result in failures.</t>
+
+      <t>If a router ignores the NU-bit, contrary to <xref target="RFC5340"/>, it
+      could interpret an IPv4 prefix as an IPv6 prefix. In particular, the IPv4 and
+      IPv6 default routes have the same encoding. Setting the metric to LSInfinity
+      (<xref target="exclusion"/>) mitigates this for inter-area and external
+      prefixes.</t>
+
+      <t>Topologies provide independent routing, not security isolation. Traffic
+      separation depends on the forwarding mechanisms, which are outside the scope
+      of this document.</t>
+    </section>
+
+    <section anchor="iana" numbered="true" toc="default">
+      <name>IANA Considerations</name>
+
+      <section anchor="iana-subtlv" numbered="true" toc="default">
+        <name>OSPFv3 Extended-LSA Sub-TLVs</name>
+        <t>IANA is requested to allocate the following values from the "OSPFv3
+        Extended-LSA Sub-TLVs" registry <xref target="IANA-OSPFV3"/>:</t>
+        <table anchor="tab-iana-subtlv" align="center">
+          <name>OSPFv3 Extended-LSA Sub-TLVs</name>
+          <thead>
+            <tr><th>Value</th><th>Description</th><th>L2BM</th><th>Reference</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>TBD1</td><td>Link-AF-Topo-Attribute</td><td>N</td><td>This document</td></tr>
+            <tr><td>TBD2</td><td>Prefix-AF-Topo-Attribute</td><td>X</td><td>This document</td></tr>
+          </tbody>
+        </table>
+        <t>As required by the registry, the Prefix-AF-Topo-Attribute-Sub-TLV has
+        been evaluated for its applicability as an OSPFv3 SRv6 Locator Sub-TLV
+        <xref target="RFC9513"/>. It is not applicable, and no allocation is
+        requested from the "OSPFv3 SRv6 Locator LSA Sub-TLVs" registry.</t>
+      </section>
+
+      <section anchor="iana-cap" numbered="true" toc="default">
+        <name>OSPF Router Functional Capability Bits</name>
+        <t>IANA is requested to allocate the following value from the "OSPF Router
+        Functional Capability Bits" registry <xref target="IANA-OSPF"/>:</t>
+        <table anchor="tab-iana-cap" align="center">
+          <name>OSPF Router Functional Capability Bits</name>
+          <thead>
+            <tr><th>Bit</th><th>Capability Name</th><th>Reference</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>TBD3</td><td>OSPFv3 Dual-Stack Multi-Topology</td><td>This document</td></tr>
+          </tbody>
+        </table>
+        <t>IANA is also requested to update the "iana-ospf-functional-cap-bits" YANG
+        module accordingly, as specified in <xref target="RFC10041"/>.</t>
+      </section>
+    </section>
+
+  </middle>
+
+  <back>
+    <references>
+      <name>References</name>
+      <references>
+        <name>Normative References</name>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.2119.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.2328.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.3101.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.4915.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.5340.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.5838.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.7770.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.8174.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.8362.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.8666.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9492.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9825.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.10041.xml"/>
+        <reference anchor="IANA-AFN" target="https://www.iana.org/assignments/address-family-numbers">
+          <front>
+            <title>Address Family Numbers</title>
+            <author><organization>IANA</organization></author>
+          </front>
+        </reference>
+        <reference anchor="IANA-MT" target="https://www.iana.org/assignments/ospf-mt-routing">
+          <front>
+            <title>Open Shortest Path First (OSPF) Multi-Topology Routing</title>
+            <author><organization>IANA</organization></author>
+          </front>
+        </reference>
+      </references>
+      <references>
+        <name>Informative References</name>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.4552.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.5120.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.7166.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.8665.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9502.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9513.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml/reference.RFC.9587.xml"/>
+        <xi:include href="https://bib.ietf.org/public/rfc/bibxml3/reference.I-D.ietf-ospf-mt-ospfv3.xml"/>
+        <reference anchor="IANA-OSPF" target="https://www.iana.org/assignments/ospf-parameters">
+          <front>
+            <title>Open Shortest Path First (OSPF) Parameters</title>
+            <author><organization>IANA</organization></author>
+          </front>
+        </reference>
+        <reference anchor="IANA-OSPFV3" target="https://www.iana.org/assignments/ospfv3-parameters">
+          <front>
+            <title>Open Shortest Path First v3 (OSPFv3) Parameters</title>
+            <author><organization>IANA</organization></author>
+          </front>
+        </reference>
+      </references>
+    </references>
+
+    <section anchor="examples" numbered="true" toc="default">
+      <name>Encoding Examples</name>
+      <t><xref target="fig-ex-link"/> shows the Router-Link TLV for a
+      point-to-point link in the IPv6 default topology with metric 10, the IPv4
+      default topology with metric 20, and IPv6 topology 32 with metric 30.</t>
+      <figure anchor="fig-ex-link">
+        <name>Dual-Stack, Multi-Topology Link</name>
+        <artwork type="ascii-art" align="left"><![CDATA[
+Router-Link TLV: Type = 1, Length = 32
+   Type = 1 (point-to-point), Metric = 10    ; IPv6 default topology
+   Interface ID, Neighbor Interface ID, Neighbor Router ID
+   Link-AF-Topo-Attribute-Sub-TLV: Type = TBD1, Length = 4
+      AF = 1, Topology ID = 0, Metric = 20   ; IPv4 default topology
+   Link-AF-Topo-Attribute-Sub-TLV: Type = TBD1, Length = 4
+      AF = 2, Topology ID = 32, Metric = 30  ; IPv6 topology 32]]></artwork>
+      </figure>
+      <t><xref target="fig-ex-prefix"/> shows the Intra-Area-Prefix TLV for the
+      IPv4 prefix 192.0.2.0/24 in the IPv4 default topology with metric 20.</t>
+      <figure anchor="fig-ex-prefix">
+        <name>IPv4 Prefix</name>
+        <artwork type="ascii-art" align="left"><![CDATA[
+Intra-Area-Prefix TLV: Type = 6, Length = 24
+   Metric = 0xffffff (LSInfinity)            ; not in IPv6 default
+   PrefixLength = 24, PrefixOptions = 0x01 (NU-bit)
+   Address Prefix = 0xc0000200               ; 192.0.2.0
+   Prefix-AF-Topo-Attribute-Sub-TLV: Type = TBD2, Length = 8
+      AF = 1, Topology ID = 0
+      E-bit = 0, Metric = 20                 ; IPv4 default topology]]></artwork>
+      </figure>
+    </section>
+
+    <section anchor="decisions" numbered="true" toc="default">
+      <name>Open Design Decisions</name>
+      <t>[This appendix is to be removed before publication.]</t>
+      <t>The following decisions are proposed for discussion:</t>
+      <ol spacing="normal" type="1">
+        <li>IPv4 prefix encoding (<xref target="ipv4-prefix"/>): The IPv4 prefix is
+        in the parent TLV using the RFC 5838 encoding, and the AF is determined by
+        the container. The alternative is an IPv4-mapped IPv6 prefix
+        (::ffff:0:0/96), which is unambiguous without the container but is 12
+        octets longer.</li>
+        <li>Exclusion from the IPv6 default topology (<xref target="links"/> and
+        <xref target="exclusion"/>): The NU-bit and LSInfinity are used for prefixes
+        and LSLinkInfinity for links. The alternative for links is an area-wide mode
+        similar to DefaultExclusionCapability in RFC 4915.</li>
+        <li>Metric placement (<xref target="link-subtlv"/> and <xref
+        target="prefix-subtlv"/>): The metric is a fixed field, so it cannot be missing. The alternative is a nested metric Sub-TLV.</li>
+        <li>IPv4 next hops (<xref target="nexthop"/>): The IPv4 Link-Local Address
+        TLV is required. The alternative is to allow IPv6 next hops for IPv4
+        routes.</li>
+        <li>ASBR reachability (<xref target="inter"/>): The Prefix Sub-TLV is reused
+        in the Inter-Area-Router TLV. The alternative is a third Sub-TLV.</li>
+        <li>Capability (<xref target="capability"/>): A Router Functional Capability
+        bit is used. The alternative is an OSPFv3 Options bit, which would be
+        available in Hello packets.</li>
+        <li>Transit link prefixes with a DR that does not support this document
+        (<xref target="legacy-dr"/>): Each supporting router advertises its own
+        prefixes. The alternative is to elect a multi-topology DR as in
+        draft-ietf-ospf-mt-ospfv3.</li>
+        <li>Nested Sub-TLVs (<xref target="nested"/>): The initial set is limited,
+        and there is no inheritance from the IPv6 default topology. SRv6 and Flexible
+        Algorithm Sub-TLVs are not included.</li>
+        <li>Virtual links (<xref target="links"/>): Virtual links are supported only
+        for the IPv6 default topology.</li>
+        <li>Topology ID scope (<xref target="ids"/>): Topology IDs are specific to an
+        AF, and Topology ID 2 is not permitted for IPv6, since the registry reserves
+        it for IPv4 in-band management.</li>
+        <li>Applicability (<xref target="rfc5838"/>): Only IPv6 unicast instances are
+        supported, including those using sparse-mode.</li>
+        <li>Updates: This document is not marked as updating RFC 8362 or RFC 5340,
+        since it is an optional extension. However, routers supporting it use the IPv4
+        Link-Local Address TLV in an IPv6 instance and modify DR processing.</li>
+      </ol>
+    </section>
+
+    <section anchor="acks" numbered="false" toc="default">
+      <name>Acknowledgements</name>
+      <t>The OSPFv3 multi-topology work of Sina Mirtorabi and Abhay Roy in
+      <xref target="I-D.ietf-ospf-mt-ospfv3"/> preceded this document.</t>
+      <t>Claude Opus 5.6 was used to assist in the preparation and editing of
+      this document.</t>
+    </section>
+  </back>
+</rfc>
